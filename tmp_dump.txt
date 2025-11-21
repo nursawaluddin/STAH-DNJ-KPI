@@ -1,0 +1,116 @@
+<?php
+
+namespace App\Filament\Resources\KpiSubmissions\Schemas;
+
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Hidden;
+use Illuminate\Support\HtmlString;
+
+class KpiSubmissionForm
+{
+    public static function configure(Schema $schema): Schema
+    {
+        return $schema->components([
+            // --- Identitas & Target ---
+            Select::make('kpi_period_id')
+                ->relationship('period', 'name')
+                ->label('Target Kinerja (Periode)')
+                ->searchable()
+                ->preload()
+                ->required()
+                ->live(), // reactive
+
+            Select::make('kpi_indicator_id')
+                ->relationship(
+                    name: 'indicator',
+                    titleAttribute: 'name',
+                    modifyQueryUsing: function ($query, $get) { // << HAPUS TYPE-HINT
+                        if ($get('kpi_period_id')) {
+                            $query->where('kpi_period_id', $get('kpi_period_id'));
+                        }
+                    }
+                )
+                ->label('Capaian Kinerja (Indikator)')
+                ->searchable()
+                ->preload()
+                ->required()
+                ->live()
+                ->getOptionLabelUsing(fn ($value) => \App\Models\kpi_indicator::query()->find($value)?->name ?? '-')
+                ->afterStateUpdated(function ($state, $set) { // << HAPUS TYPE-HINT
+                    $indicator = \App\Models\kpi_indicator::query()->find($state);
+                    $set('indicator_weight_meta', $indicator?->weight ?? 0);
+                    $set('indicator_target_meta', $indicator?->target_value ?? 0);
+                    $set('indicator_unit_meta', $indicator?->unit ?? '');
+                }),
+
+            Select::make('user_id')
+                ->relationship('user', 'name')
+                ->label('Pengaju')
+                ->default(fn () => auth()->id())
+                ->required()
+                ->disabled(fn () => ! hexa()->can('submission.assign'))
+                ->dehydrated()
+                ->searchable()
+                ->preload(),
+
+            // --- Capaian & Perhitungan ---
+            TextInput::make('actual_value')
+                ->label('Capaian Aktual')
+                ->numeric()
+                ->minValue(0)
+                ->step('any')
+                ->required()
+                ->live()
+                ->suffix('%') // << HAPUS TYPE-HINT
+                ->helperText('Masukkan nilai aktual capaian indikator.'),
+
+
+            Textarea::make('notes')
+                ->label('Catatan')
+                ->rows(3),
+
+            // --- Bukti Pendukung ---
+            Repeater::make('evidences')
+                ->label('Bukti')
+                ->relationship()
+                ->minItems(1)
+                ->collapsible()
+                ->reorderableWithDragAndDrop()
+                ->schema([
+                    TextInput::make('label')
+                        ->label('Judul')
+                        ->maxLength(150)
+                        ->required(),
+
+                    TextInput::make('drive_url')
+                        ->label('Link Drive/Cloud')
+                        ->url()
+                        ->activeUrl()
+                        ->required()
+                        ->helperText('Isi tautan Google Drive / OneDrive / Cloud STAH DNJ yang dapat diakses reviewer.'),
+                ]),
+
+            // --- Status (untuk reviewer) ---
+            Select::make('status')
+                ->options([
+                    'submitted' => 'Dikirim',
+                    'approved'  => 'Disetujui',
+                    'rejected'  => 'Ditolak',
+                ])
+                ->default('submitted')
+                ->visible(fn () => hexa()->can('submission.review')),
+
+            // --- Meta tersembunyi (tidak disimpan) ---
+            Hidden::make('indicator_weight_meta')->dehydrated(false),
+            Hidden::make('indicator_target_meta')->dehydrated(false),
+            Hidden::make('indicator_unit_meta')->dehydrated(false),
+        ]);
+    }
+}
+
+
